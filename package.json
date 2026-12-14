@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "next dev --turbopack",
     "build": "prisma generate && next build",
+    "build:pages": "node scripts/build-gh-pages.mjs",
     "start": "next start",
     "db:push": "prisma db push",
     "db:migrate": "prisma migrate dev",

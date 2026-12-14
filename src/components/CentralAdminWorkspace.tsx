@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { DICTIONARY, type Locale } from "@/lib/i18n";
 import { formatMoney } from "@/lib/decimal";
+import { downloadAuthenticatedCsv } from "@/lib/download-csv";
 
 interface Props {
   token: string;
@@ -306,16 +307,23 @@ export default function CentralAdminWorkspace({ token, role, locale }: Props) {
           {batches.length > 0 && (
             <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
               {batches.map((b) => (
-                <a
+                <button
                   key={b.id}
-                  href={`/v1/payout-batches?format=csv&batch_id=${b.id}`}
+                  type="button"
+                  onClick={() =>
+                    downloadAuthenticatedCsv(
+                      `/v1/payout-batches?format=csv&batch_id=${b.id}`,
+                      `${b.batchCode}.csv`,
+                      token
+                    ).catch((err) => setBanner(err.message))
+                  }
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100"
                 >
                   <Download className="h-3.5 w-3.5 text-emerald-600" />
                   {b.batchCode} ({b.payeeCount} payees • Net{" "}
                   {formatMoney(b.totalNetAmount, "VND", locale)} • PIT{" "}
                   {formatMoney(b.totalTaxWithheld, "VND", locale)}) — CSV
-                </a>
+                </button>
               ))}
             </div>
           )}

@@ -5,11 +5,16 @@ import {
   Activity,
   Globe,
   LayoutDashboard,
+  RotateCcw,
   Shield,
   Sliders,
   UserCheck,
 } from "lucide-react";
 import { DICTIONARY, type Locale } from "@/lib/i18n";
+import {
+  installBrowserDemoRuntimeIfStatic,
+  resetBrowserDemoData,
+} from "@/lib/browser-demo-runtime";
 import InfluencerWorkspace from "@/components/InfluencerWorkspace";
 import CentralAdminWorkspace from "@/components/CentralAdminWorkspace";
 import ComplianceWorkspace from "@/components/ComplianceWorkspace";
@@ -24,6 +29,7 @@ export default function HomePage() {
   const [currentUser, setCurrentUser] = useState<Record<string, any> | null>(null);
   const [token, setToken] = useState<string>("");
   const [refreshTick, setRefreshTick] = useState(0);
+  const [isStaticDemo, setIsStaticDemo] = useState(false);
 
   const t = DICTIONARY[locale];
 
@@ -44,7 +50,9 @@ export default function HomePage() {
     }
   }, []);
 
-  useEffect(() => {
+  const bootstrapSession = useCallback(() => {
+    const installed = installBrowserDemoRuntimeIfStatic();
+    setIsStaticDemo(installed);
     fetch("/v1/auth/session")
       .then((r) => r.json())
       .then((j) => {
@@ -59,6 +67,16 @@ export default function HomePage() {
         }
       });
   }, [switchPersona]);
+
+  useEffect(() => {
+    bootstrapSession();
+  }, [bootstrapSession]);
+
+  const handleResetDemo = async () => {
+    await resetBrowserDemoData();
+    bootstrapSession();
+    setRefreshTick((x) => x + 1);
+  };
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -103,6 +121,17 @@ export default function HomePage() {
               <Globe className="h-3.5 w-3.5" />
               {t.langToggle}
             </button>
+
+            {isStaticDemo && (
+              <button
+                onClick={handleResetDemo}
+                title="Reset interactive client sandbox data"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-amber-300 hover:bg-slate-800"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                {locale === "vi" ? "Đặt lại Demo" : "Reset Demo"}
+              </button>
+            )}
           </div>
         </div>
 
