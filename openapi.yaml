@@ -1,0 +1,133 @@
+openapi: 3.1.0
+info:
+  title: Vietnam Sports Nutrition Micro-Influencer Commerce & Incentive Platform API
+  version: 1.0.0
+  description: >
+    Normative OpenAPI 3.1 contract implementing Vietnam_Influencer_Platform_SRS_v1.docx.
+    Enforces fail-closed regulatory gating (Decree 137/2026/ND-CP & Decree 15/2018/ND-CP),
+    exact decimal VND ledger accounting, HMAC-signed order webhooks, segregation of duties,
+    and tamper-evident SHA-256 audit hash chaining.
+servers:
+  - url: http://localhost:3000/v1
+    description: Local development server
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      schema:
+        type: string
+  schemas:
+    ProblemDetails:
+      type: object
+      required: [type, title, status, code, detail, request_id]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        code: { type: string }
+        detail: { type: string }
+        request_id: { type: string }
+paths:
+  /influencers:
+    get:
+      summary: List influencers (cursor-paginated, RBAC & PII masked)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 25 } }
+      responses:
+        "200": { description: Paginated influencer list }
+    post:
+      summary: Create OTP-verified influencer with e-contract & QR link (FR-001..003)
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "201": { description: Influencer registered }
+        "422":
+          description: Validation or OTP failure
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/ProblemDetails" }
+  /referrals:
+    post:
+      summary: Create validated acyclic primary referral edge or propose dual-approval change (FR-004)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201": { description: Referral edge created or queued for dual approval }
+        "409": { description: Cycle or duplicate primary referrer rejected }
+  /orders/webhook:
+    post:
+      summary: Signed idempotent paid/refunded order webhook ingestion (FR-006..008)
+      parameters:
+        - { name: X-Webhook-Signature, in: header, required: true, schema: { type: string } }
+        - { name: X-Webhook-Timestamp, in: header, required: false, schema: { type: string } }
+      responses:
+        "201": { description: Order ingested and journal entries written }
+        "200": { description: Idempotent replay }
+        "401": { description: Invalid HMAC signature or replay window exceeded }
+  /commission-plans/{id}/simulate:
+    post:
+      summary: Preview payouts, splits, stacking caps, and compliance blocks without DB writes
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Deterministic 10-step evaluation trace }
+  /campaigns/{id}/submit:
+    post:
+      summary: Submit commercial campaign draft into approval workflow (FR-012)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Campaign transitioned to SUBMITTED }
+  /campaigns/{id}/approve:
+    post:
+      summary: Role-gated Finance -> Legal approval enforcing segregation of duties (FR-012, AT-14)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Campaign stage approved }
+        "403": { description: Self-approval or role segregation violation }
+  /me/dashboard:
+    get:
+      summary: Scoped influencer dashboard (FR-015, AT-11)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: sku, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Scoped influencer metrics, QR code, campaigns, rank, and ledger }
+  /admin/dashboard:
+    get:
+      summary: Authorized central analytics & live finance reconciliation (FR-016, AT-13)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Aggregate KPIs, cohorts, rankings, and reconciliation equation }
+  /compliance/exceptions:
+    get:
+      summary: Compliance posture, MLM gate, SKU/claim gates, kill-switches, and exception queue (FR-018)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Compliance dashboard payload }
+  /payout-batches:
+    post:
+      summary: Generate Finance-approved payout batch & PIT tax export (FR-014, AT-13)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201": { description: Payout batch settled with zero negative payouts }

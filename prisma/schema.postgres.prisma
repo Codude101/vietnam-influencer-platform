@@ -1,0 +1,657 @@
+// Production / UAT PostgreSQL 16 Schema (use with docker-compose.yml or Managed Cloud Postgres)
+// Usage: npx prisma migrate deploy --schema=prisma/schema.postgres.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                   String    @id @default(uuid())
+  email                String    @unique
+  phone                String?   @unique
+  fullName             String
+  passwordHash         String?
+  status               String    @default("ACTIVE") // PENDING, ACTIVE, SUSPENDED, ANONYMIZED
+  role                 String    @default("INFLUENCER") // INFLUENCER, REGIONAL_MANAGER, COMMERCIAL_ADMIN, FINANCE_APPROVER, LEGAL_APPROVER, SUPPORT, SYSTEM_ADMIN, AUDITOR
+  mfaEnabled           Boolean   @default(false)
+  mfaVerified          Boolean   @default(false)
+  locale               String    @default("vi") // vi, en
+  managedRegion        String?   // NORTH, CENTRAL, SOUTH
+  otpVerifiedAt        DateTime?
+  notifCampaignOptIn   Boolean   @default(true)
+  notifMilestoneOptIn  Boolean   @default(true)
+  notifCommissionOptIn Boolean   @default(true)
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  influencer           Influencer?
+  notifications        Notification[]
+  dataRequests         DataSubjectRequest[]
+  auditEvents          AuditEvent[]
+  approvals            ApprovalRecord[]
+
+  @@index([role, status])
+}
+
+model OtpChallenge {
+  id           String    @id @default(uuid())
+  target       String
+  channel      String    @default("SMS") // EMAIL, SMS, ZALO_ZNS
+  purpose      String    @default("REGISTRATION") // REGISTRATION, LOGIN, MFA
+  codeHash     String
+  devPlainCode String?
+  attempts     Int       @default(0)
+  expiresAt    DateTime
+  verifiedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([target, purpose, createdAt])
+}
+
+model Influencer {
+  id                    String    @id @default(uuid())
+  userId                String    @unique
+  referralCode          String    @unique
+  publicAlias           String
+  rankingOptIn          Boolean   @default(true)
+  category              String    @default("FITNESS_CREATOR") // ATHLETE, COACH, FITNESS_CREATOR, NUTRITIONIST, PHYSICIAN, PHARMACIST, CLUB_LEADER
+  eligibilityStatus     String    @default("PENDING") // PENDING, ELIGIBLE, RESTRICTED, SUSPENDED, TERMINATED
+  region                String    @default("SOUTH") // NORTH, CENTRAL, SOUTH
+  province              String?
+  country               String    @default("VN")
+  consentVersion        String
+  consentCapturedAt     DateTime  @default(now())
+  marketingConsent      Boolean   @default(true)
+  dataProcessingConsent Boolean   @default(true)
+  bankName              String?
+  bankAccountMasked     String?
+  taxCode               String?
+  linkClicks            Int       @default(0)
+  trainingCompleted     Boolean   @default(false)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  user                  User                          @relation(fields: [userId], references: [id])
+  credentials           ProfessionalCredential[]
+  contracts             ParticipantContract[]
+  parentReferrals       ReferralEdge[]                @relation("ParentReferrer")
+  childReferrals        ReferralEdge[]                @relation("ChildReferred")
+  sellerCollabs         CrossReferralCollaboration[]  @relation("CollabSeller")
+  partnerCollabs        CrossReferralCollaboration[]  @relation("CollabPartner")
+  attributions          Attribution[]
+  commissions           CommissionEntry[]
+  walletEntries         WalletEntry[]
+  payoutItems           PayoutItem[]
+  complianceExceptions  ComplianceException[]
+
+  @@index([country, eligibilityStatus])
+  @@index([region, category])
+  @@index([createdAt])
+}
+
+model ProfessionalCredential {
+  id                      String    @id @default(uuid())
+  influencerId            String
+  credentialType          String    // MEDICAL_LICENSE, NUTRITION_CERT, COACHING_CERT, PHARMACY_LICENSE
+  licenseNumber           String
+  issuingAuthority        String
+  issuedAt                DateTime?
+  expiresAt               DateTime?
+  verificationStatus      String    @default("PENDING") // PENDING, VERIFIED, EXPIRED, REJECTED
+  patientIncentiveBlocked Boolean   @default(true)
+  verifiedById            String?
+  verifiedAt              DateTime?
+  evidenceUri             String?
+  evidenceChecksum        String?
+  createdAt               DateTime  @default(now())
+
+  influencer              Influencer @relation(fields: [influencerId], references: [id])
+
+  @@index([influencerId, verificationStatus])
+  @@index([expiresAt])
+}
+
+model ParticipantContract {
+  id                String    @id @default(uuid())
+  influencerId      String
+  termsVersion      String
+  termsContentHash  String
+  status            String    @default("ACTIVE") // ACTIVE, SUPERSEDED, WITHDRAWN, TERMINATED
+  acceptedAt        DateTime  @default(now())
+  ipAddress         String
+  userAgent         String
+  deviceMetadata    String?
+  terminatedAt      DateTime?
+  terminationReason String?
+  createdAt         DateTime  @default(now())
+
+  influencer        Influencer @relation(fields: [influencerId], references: [id])
+
+  @@index([influencerId, status])
+}
+
+model ReferralEdge {
+  id                 String    @id @default(uuid())
+  parentInfluencerId String
+  childInfluencerId  String
+  status             String    @default("ACTIVE") // PENDING_DUAL_APPROVAL, ACTIVE, HISTORICAL, REJECTED
+  activeChildLock    String?   @unique // Set to childInfluencerId iff status == ACTIVE (guarantees single primary referrer)
+  effectiveFrom      DateTime  @default(now())
+  effectiveTo        DateTime?
+  firstApproverId    String?
+  secondApproverId   String?
+  changeReason       String?
+  createdAt          DateTime  @default(now())
+
+  parentInfluencer   Influencer @relation("ParentReferrer", fields: [parentInfluencerId], references: [id])
+  childInfluencer    Influencer @relation("ChildReferred", fields: [childInfluencerId], references: [id])
+
+  @@index([parentInfluencerId, status])
+  @@index([childInfluencerId, status])
+}
+
+model CrossReferralCollaboration {
+  id                  String    @id @default(uuid())
+  collabCode          String    @unique
+  sellerInfluencerId  String
+  partnerInfluencerId String
+  sellerSharePct      Decimal   // e.g. 70.00 (percentage of the approved single-sale pool)
+  partnerSharePct     Decimal   // e.g. 30.00 (sellerSharePct + partnerSharePct <= 100)
+  status              String    @default("PENDING_PARTNER") // PENDING_PARTNER, ACTIVE, EXPIRED, REVOKED
+  validFrom           DateTime  @default(now())
+  expiresAt           DateTime
+  approvedById        String?
+  createdAt           DateTime  @default(now())
+
+  sellerInfluencer    Influencer @relation("CollabSeller", fields: [sellerInfluencerId], references: [id])
+  partnerInfluencer   Influencer @relation("CollabPartner", fields: [partnerInfluencerId], references: [id])
+
+  @@index([sellerInfluencerId, status])
+  @@index([partnerInfluencerId, status])
+}
+
+model RegulatoryAuthorization {
+  id                   String    @id @default(uuid())
+  country              String    @default("VN")
+  scopeType            String    // OPERATING_MODE, COUNTRY, PARTICIPANT_CATEGORY, SKU
+  scopeKey             String    // DIRECT_AFFILIATE, CROSS_REFERRAL, REGULATED_MLM, etc.
+  decreeReference      String    // e.g. Decree 137/2026/ND-CP, Decree 15/2018/ND-CP
+  referenceNumber      String
+  authorizationStatus  String    @default("PENDING") // APPROVED, PENDING, EXPIRED, SUSPENDED, REVOKED
+  effectiveFrom        DateTime
+  effectiveTo          DateTime?
+  reviewDate           DateTime?
+  approvingOfficerId   String?
+  approvingOfficerName String
+  evidenceUri          String
+  evidenceChecksum     String
+  notes                String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@unique([country, scopeType, scopeKey])
+  @@index([country, authorizationStatus])
+}
+
+model RuntimeKillSwitch {
+  id          String   @id @default(uuid())
+  targetType  String   // FEATURE, OPERATING_MODE, SKU, CATEGORY, GEOGRAPHY
+  targetKey   String   // e.g. REGULATED_MLM, HYDRA-0, PHYSICIAN, NORTH
+  isBlocked   Boolean  @default(false)
+  reason      String?
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+
+  @@unique([targetType, targetKey])
+}
+
+model Product {
+  id                  String    @id @default(uuid())
+  sku                 String    @unique // HYDRA-0, ENERGY-40, ENDURA-80, SALT-PLUS
+  nameVi              String
+  nameEn              String
+  format              String    // POWDER_SACHET, GEL
+  category            String    @default("SPORTS_NUTRITION")
+  legalClassification String    @default("UNVERIFIED") // SUPPLEMENTED_FOOD, HEALTH_PROTECTION_FOOD, MEDICAL_NUTRITION, UNVERIFIED
+  market              String    @default("VN")
+  declarationDocId    String?
+  registrationNumber  String?
+  evidenceUri         String?
+  evidenceChecksum    String?
+  authorizationStatus String    @default("PENDING") // APPROVED, PENDING, EXPIRED, SUSPENDED
+  approvedFrom        DateTime?
+  approvedUntil       DateTime?
+  approvingOfficerId  String?
+  commercialActive    Boolean   @default(false)
+  unitPriceVnd        Decimal
+  cogsVnd             Decimal
+  vatRatePct          Decimal   @default(8)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  claims              ApprovedClaim[]
+  orderItems          OrderItem[]
+
+  @@index([market, authorizationStatus])
+}
+
+model ApprovedClaim {
+  id                String    @id @default(uuid())
+  productId         String
+  claimCode         String    @unique
+  language          String    @default("vi") // vi, en
+  approvedText      String
+  approvedTextEn    String?
+  materialType      String    @default("CLAIM") // CLAIM, CAPTION, BANNER, SCRIPT
+  creativeVersion   String    @default("1.0")
+  approvalStatus    String    @default("DRAFT") // APPROVED, DRAFT, EXPIRED, REVOKED
+  publicationStatus String    @default("UNPUBLISHED") // PUBLISHED, UNPUBLISHED, BLOCKED
+  expiresAt         DateTime?
+  approvedById      String?
+  evidenceChecksum  String?
+  createdAt         DateTime  @default(now())
+
+  product           Product   @relation(fields: [productId], references: [id])
+
+  @@index([productId, approvalStatus, publicationStatus])
+}
+
+model CommissionPlan {
+  id                    String    @id @default(uuid())
+  planCode              String
+  version               Int       @default(1)
+  nameVi                String
+  nameEn                String
+  country               String    @default("VN")
+  operatingMode         String    @default("DIRECT_AFFILIATE") // DIRECT_AFFILIATE, CROSS_REFERRAL, REGULATED_MLM
+  includeVatInBase      Boolean   @default(false)
+  includeShippingInBase Boolean   @default(false)
+  attributionWindowDays Int       @default(30)
+  holdDays              Int       @default(14)
+  hardAggregateCapPct   Decimal   @default(25)
+  uplineRatePct         Decimal   @default(0)
+  approvalState         String    @default("DRAFT") // DRAFT, FINANCE_APPROVED, ACTIVE, SUPERSEDED, REJECTED
+  validFrom             DateTime
+  validTo               DateTime?
+  createdById           String
+  financeApproverId     String?
+  legalApproverId       String?
+  approverEvidenceUri   String?
+  createdAt             DateTime  @default(now())
+
+  rules                 CommissionRule[]
+  commissions           CommissionEntry[]
+
+  @@unique([planCode, version])
+  @@index([country, approvalState])
+}
+
+model CommissionRule {
+  id                  String    @id @default(uuid())
+  planId              String
+  ruleCode            String
+  version             Int       @default(1)
+  country             String    @default("VN")
+  participantCategory String    @default("ALL") // ALL or specific category
+  productSkusCsv      String    @default("*")   // * or comma-separated SKUs
+  base                String    @default("ELIGIBLE_NET_SALES")
+  rateType            String    @default("PERCENTAGE") // PERCENTAGE, FIXED_PER_UNIT, FIXED_PER_ORDER
+  rateValue           Decimal
+  perOrderCapVnd      Decimal?
+  priority            Int       @default(100)
+  validFrom           DateTime
+  validTo             DateTime?
+  approvalState       String    @default("APPROVED")
+  createdAt           DateTime  @default(now())
+
+  plan                CommissionPlan @relation(fields: [planId], references: [id])
+
+  @@index([planId, priority])
+}
+
+model Campaign {
+  id                      String    @id @default(uuid())
+  campaignCode            String
+  version                 Int       @default(1)
+  nameVi                  String
+  nameEn                  String
+  descriptionVi           String?
+  descriptionEn           String?
+  country                 String    @default("VN")
+  startAt                 DateTime
+  endAt                   DateTime
+  productSkusCsv          String    @default("*")
+  targetCategoriesCsv     String    @default("*")
+  targetRegionsCsv        String    @default("*")
+  minNetSalesThresholdVnd Decimal   @default(0)
+  minOrdersThreshold      Int       @default(0)
+  bonusType               String    @default("PERCENTAGE") // PERCENTAGE, FIXED_VND
+  bonusValue              Decimal
+  budgetTotalVnd          Decimal
+  budgetReservedVnd       Decimal   @default(0)
+  perOrderCapVnd          Decimal?
+  perInfluencerCapVnd     Decimal?
+  hardAggregateCapPct     Decimal   @default(25)
+  stackingGroup           String    @default("DEFAULT")
+  isExclusive             Boolean   @default(false)
+  priority                Int       @default(10)
+  approvalState           String    @default("DRAFT") // DRAFT, SUBMITTED, FINANCE_APPROVED, ACTIVE, PAUSED, REJECTED, EXPIRED
+  createdById             String
+  financeApproverId       String?
+  financeApprovedAt       DateTime?
+  legalApproverId         String?
+  legalApprovedAt         DateTime?
+  approverEvidenceUri     String?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  commissions             CommissionEntry[]
+
+  @@unique([campaignCode, version])
+  @@index([approvalState, startAt, endAt])
+}
+
+model Order {
+  id                     String    @id @default(uuid())
+  provider               String    @default("generic") // generic, shopify, haravan, sapo
+  externalOrderId        String
+  webhookIdempotencyKey  String    @unique
+  currency               String    @default("VND")
+  status                 String    @default("PAID") // PAID, PARTIALLY_REFUNDED, REFUNDED
+  customerHash           String
+  customerEmailHash      String?
+  customerPhoneHash      String?
+  isRepeatCustomer       Boolean   @default(false)
+  isPatientReferral      Boolean   @default(false)
+  referralCodeUsed       String?
+  collabCodeUsed         String?
+  claimCodeUsed          String?
+  referralTouchTimestamp DateTime?
+  grossItemsAmount       Decimal
+  discountAmount         Decimal   @default(0)
+  vatAmount              Decimal   @default(0)
+  shippingAmount         Decimal   @default(0)
+  refundedAmount         Decimal   @default(0)
+  eligibleNetAmount      Decimal
+  paidAt                 DateTime
+  refundedAt             DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  items                  OrderItem[]
+  attributions           Attribution[]
+  commissions            CommissionEntry[]
+
+  @@unique([provider, externalOrderId])
+  @@index([paidAt])
+  @@index([customerHash])
+}
+
+model OrderItem {
+  id                String   @id @default(uuid())
+  orderId           String
+  productId         String?
+  sku               String
+  quantity          Int
+  unitPriceAmount   Decimal
+  grossAmount       Decimal
+  discountAmount    Decimal  @default(0)
+  vatAmount         Decimal  @default(0)
+  refundedAmount    Decimal  @default(0)
+  eligibleNetAmount Decimal
+  claimCodeUsed     String?
+
+  order             Order    @relation(fields: [orderId], references: [id])
+  product           Product? @relation(fields: [productId], references: [id])
+
+  @@index([orderId, sku])
+}
+
+model Attribution {
+  id              String   @id @default(uuid())
+  orderId         String
+  influencerId    String
+  role            String   // DIRECT_SELLER, CROSS_REFERRAL_SELLER, CROSS_REFERRAL_PARTNER, MLM_UPLINE
+  method          String   // CHECKOUT_CODE, COLLAB_CODE, LAST_CLICK_WINDOW
+  source          String   @default("checkout_webhook")
+  allocationShare Decimal  // 0..1, sum across pool shares <= 1
+  collabId        String?
+  createdAt       DateTime @default(now())
+
+  order           Order      @relation(fields: [orderId], references: [id])
+  influencer      Influencer @relation(fields: [influencerId], references: [id])
+
+  @@index([orderId, influencerId])
+  @@index([influencerId, createdAt])
+}
+
+model CommissionEntry {
+  id                      String    @id @default(uuid())
+  idempotencyKey          String    @unique
+  orderId                 String
+  orderItemId             String?
+  beneficiaryInfluencerId String
+  planId                  String
+  planVersion             Int
+  ruleCode                String
+  ruleVersion             Int
+  campaignId              String?
+  campaignVersion         Int?
+  entryType               String    // BASE_ACCRUAL, CROSS_REFERRAL_ACCRUAL, CAMPAIGN_BONUS, UPLINE_ACCRUAL, REFUND_REVERSAL
+  direction               String    @default("CREDIT") // CREDIT, DEBIT
+  debitAccount            String    // e.g. INCENTIVE_EXPENSE, INFLUENCER_PAYABLE
+  creditAccount           String    // e.g. INFLUENCER_PAYABLE, INCENTIVE_EXPENSE_RECOVERY
+  eligibleBaseAmount      Decimal
+  amount                  Decimal   // Positive magnitude
+  signedAmount            Decimal   // +amount for CREDIT, -amount for DEBIT
+  currency                String    @default("VND")
+  ledgerStatus            String    @default("HELD") // HELD, APPROVED_PAYABLE, REVERSAL_COMPENSATING, PAID_OUT
+  holdUntil               DateTime?
+  reversalOfId            String?
+  payoutBatchId           String?
+  notes                   String?
+  createdAt               DateTime  @default(now())
+
+  order                   Order           @relation(fields: [orderId], references: [id])
+  beneficiary             Influencer      @relation(fields: [beneficiaryInfluencerId], references: [id])
+  plan                    CommissionPlan  @relation(fields: [planId], references: [id])
+  campaign                Campaign?       @relation(fields: [campaignId], references: [id])
+  reversalOf              CommissionEntry?  @relation("CommissionReversal", fields: [reversalOfId], references: [id])
+  reversals               CommissionEntry[] @relation("CommissionReversal")
+  payoutBatch             PayoutBatch?    @relation(fields: [payoutBatchId], references: [id])
+
+  @@index([beneficiaryInfluencerId, createdAt])
+  @@index([orderId, beneficiaryInfluencerId, ruleVersion])
+  @@index([campaignId, ledgerStatus])
+}
+
+model WalletEntry {
+  id                    String   @id @default(uuid())
+  sequence              Int      @default(0)
+  idempotencyKey        String   @unique
+  influencerId          String
+  commissionEntryId     String?
+  payoutItemId          String?
+  movementType          String   // HOLD_ACCRUAL, HOLD_RELEASE, REFUND_CLAWBACK, PAYOUT_SETTLEMENT
+  signedHeldDelta       Decimal  @default(0)
+  signedAvailableDelta  Decimal  @default(0)
+  heldBalanceAfter      Decimal
+  availableBalanceAfter Decimal
+  currency              String   @default("VND")
+  createdAt             DateTime @default(now())
+
+  influencer            Influencer @relation(fields: [influencerId], references: [id])
+
+  @@unique([influencerId, sequence])
+  @@index([influencerId, createdAt])
+}
+
+model PayoutBatch {
+  id               String    @id @default(uuid())
+  batchCode        String    @unique
+  reconciliationId String    @unique
+  currency         String    @default("VND")
+  periodStart      DateTime
+  periodEnd        DateTime
+  totalGrossAmount Decimal
+  totalTaxWithheld Decimal
+  totalNetAmount   Decimal
+  payeeCount       Int
+  status           String    @default("APPROVED") // DRAFT, APPROVED, EXPORTED, SETTLED, RECONCILED
+  createdById      String
+  approvedById     String
+  approvedAt       DateTime  @default(now())
+  settledAt        DateTime?
+  bankBatchRef     String?
+  createdAt        DateTime  @default(now())
+
+  items            PayoutItem[]
+  commissions      CommissionEntry[]
+}
+
+model PayoutItem {
+  id                   String      @id @default(uuid())
+  batchId              String
+  influencerId         String
+  grossAmount          Decimal
+  pitWithheldAmount    Decimal
+  netPayoutAmount      Decimal
+  bankAccountSnapshot  String?
+  bankReference        String?
+  reconciliationStatus String      @default("EXPORTED") // EXPORTED, SETTLED, FAILED
+  createdAt            DateTime    @default(now())
+
+  batch                PayoutBatch @relation(fields: [batchId], references: [id])
+  influencer           Influencer  @relation(fields: [influencerId], references: [id])
+
+  @@index([batchId, influencerId])
+}
+
+model ComplianceException {
+  id            String    @id @default(uuid())
+  exceptionCode String    // UNAUTHORIZED_MLM, PHYSICIAN_PATIENT_INCENTIVE, UNAPPROVED_SKU, UNAPPROVED_CLAIM, SELF_PURCHASE, EXPIRED_AUTHORIZATION, EXPIRED_CREDENTIAL, RUNTIME_KILL_SWITCH
+  severity      String    @default("HIGH") // LOW, MEDIUM, HIGH, CRITICAL
+  status        String    @default("OPEN") // OPEN, INVESTIGATING, RESOLVED, DISMISSED
+  country       String    @default("VN")
+  influencerId  String?
+  orderId       String?
+  sku           String?
+  claimCode     String?
+  summary       String
+  detailsJson   String?
+  resolvedById  String?
+  resolvedAt    DateTime?
+  resolution    String?
+  createdAt     DateTime  @default(now())
+
+  influencer    Influencer? @relation(fields: [influencerId], references: [id])
+
+  @@index([status, severity, createdAt])
+  @@index([exceptionCode, createdAt])
+}
+
+model ApprovalRecord {
+  id          String   @id @default(uuid())
+  entityType  String   // CAMPAIGN, COMMISSION_PLAN, REFERRAL_EDGE, PAYOUT_BATCH, PRODUCT, CLAIM, AUTHORIZATION
+  entityId    String
+  stage       String   // SUBMIT, FINANCE_APPROVAL, LEGAL_APPROVAL, DUAL_APPROVAL_1, DUAL_APPROVAL_2, REJECT
+  actorId     String
+  actorRole   String
+  decision    String   // APPROVED, REJECTED, SUBMITTED
+  reason      String?
+  evidenceUri String?
+  beforeHash  String?
+  afterHash   String?
+  createdAt   DateTime @default(now())
+
+  actor       User     @relation(fields: [actorId], references: [id])
+
+  @@index([entityType, entityId, createdAt])
+}
+
+model AuditEvent {
+  id            String   @id @default(uuid())
+  sequence      Int      @default(0)
+  actorId       String?
+  actorRole     String   @default("SYSTEM")
+  action        String
+  entityType    String
+  entityId      String
+  correlationId String
+  beforeHash    String?
+  afterHash     String?
+  prevEntryHash String   // Genesis = "GENESIS"
+  entryHash     String   @unique // SHA-256 tamper-evident hash chain
+  reason        String?
+  evidenceUri   String?
+  metadataJson  String?
+  createdAt     DateTime @default(now())
+
+  actor         User?    @relation(fields: [actorId], references: [id])
+
+  @@index([entityType, entityId, createdAt])
+  @@index([createdAt])
+}
+
+model OutboxEvent {
+  id            String    @id @default(uuid())
+  eventType     String    // influencer.approved, order.paid, order.refunded, attribution.resolved, commission.accrued, commission.reversed, campaign.activated, payout.settled, compliance.blocked
+  aggregateType String
+  aggregateId   String
+  correlationId String
+  payloadJson   String
+  status        String    @default("PENDING") // PENDING, PUBLISHED, FAILED, DLQ
+  attempts      Int       @default(0)
+  lastError     String?
+  processedAt   DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([status, createdAt])
+}
+
+model IdempotencyRecord {
+  id             String   @id @default(uuid())
+  idempotencyKey String   @unique
+  endpoint       String
+  actorId        String?
+  requestHash    String
+  statusCode     Int
+  responseJson   String
+  createdAt      DateTime @default(now())
+}
+
+model Notification {
+  id        String    @id @default(uuid())
+  userId    String
+  channel   String    @default("IN_APP") // IN_APP, EMAIL, SMS, ZALO_ZNS
+  category  String    // OTP, CAMPAIGN, MILESTONE, COMMISSION, EXCEPTION
+  titleVi   String
+  titleEn   String
+  bodyVi    String
+  bodyEn    String
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt])
+}
+
+model DataSubjectRequest {
+  id           String    @id @default(uuid())
+  userId       String
+  requestType  String    // ACCESS_EXPORT, CONSENT_WITHDRAWAL, DELETION_ANONYMIZATION
+  status       String    @default("OPEN") // OPEN, COMPLETED, RETAINED_FINANCIAL_HOLD
+  notes        String?
+  processedBy  String?
+  completedAt  DateTime?
+  createdAt    DateTime  @default(now())
+
+  user         User      @relation(fields: [userId], references: [id])
+
+  @@index([userId, status])
+}

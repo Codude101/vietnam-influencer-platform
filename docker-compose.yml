@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: vn-influencer-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vnplatform
+      POSTGRES_PASSWORD: vnplatform_dev_pw
+      POSTGRES_DB: vn_influencer_platform
+      TZ: Asia/Ho_Chi_Minh
+    ports:
+      - "5432:5432"
+    volumes:
+      - vn_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vnplatform -d vn_influencer_platform"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  vn_pgdata:
